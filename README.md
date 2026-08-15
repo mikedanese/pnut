@@ -87,8 +87,53 @@ Run a command in the sandbox:
 pnut --config minimal.toml -- /bin/echo hello
 ```
 
-The sandboxed process runs as UID 0 inside the namespace (mapped from your
-real UID) and is PID 1 in its own PID namespace.
+The sandboxed target runs as UID 0 inside the namespace (mapped from your
+real UID). In once mode, pnut keeps a minimal reaper at PID 1 and launches the
+target below it. PID 1 forwards terminal signals, adopts and reaps orphaned
+descendants, and does not exit until target status is known and every
+descendant is gone. Target runs in a nested user namespace, while PID 1 is
+non-dumpable and retains only private status reporting. Target capabilities
+therefore cannot inspect PID 1 memory, environment, or inherited descriptors.
+
+## Supervised library lifecycle
+
+Once-mode library callers can own cancellation and completion explicitly:
+
+```rust,no_run
+use pnut::SandboxBuilder;
+
+let mut builder = SandboxBuilder::new();
+builder
+    .uid_map(0, 1000, 1)
+    .gid_map(0, 1000, 1)
+    .command("/bin/echo")
+    .arg("hello");
+
+let sandbox = builder.build()?;
+let mut handle = sandbox.start()?;
+
+if handle.try_wait()?.is_none() {
+    // Application decides whether work may continue.
+}
+let _exit_code = handle.wait()?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`try_wait()` is nonblocking. `cancel()` sends `SIGKILL` through private pidfd
+authority, tears down the complete PID namespace, and reaps PID 1 before it
+returns. Repeated terminal operations return cached exit status. Dropping a
+live handle also kills and reaps it. Callers never receive a raw PID or pidfd.
+Explicit lifecycle operations return `Error::Cleanup` if kernel termination or
+reaping fails. Drop cannot return an error, so an unrecoverable live-handle
+cleanup failure aborts process instead of returning while sandbox remains.
+Cleanup waits use a fixed internal deadline; no consumer timeout knob is
+required. Supervised start also requires PID namespaces and rejects disabled
+PID isolation before mutating caller process state.
+
+`Sandbox::run()` remains the blocking compatibility API. Once mode delegates
+to the same supervised lifecycle and preserves signal forwarding and numeric
+exit-code behavior. Execve mode still replaces the caller and rejects
+`start()` before creating a child or changing the caller's signal mask.
 
 See [`examples/full.toml`](examples/full.toml) for a comprehensive annotated
 config, or the man pages (`pnut(1)` and `pnut.toml(5)`) for full documentation.

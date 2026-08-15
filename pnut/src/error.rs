@@ -5,6 +5,17 @@ use std::fmt;
 /// Re-export pnut-child's Stage for child failure decoding.
 pub use pnut_child::Stage as ChildStage;
 
+/// Observable state of a supervised sandbox handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxState {
+    /// Sandbox init is still alive and has not been reaped.
+    Running,
+    /// Sandbox init was reaped and its exit code is cached.
+    Completed,
+    /// A terminal supervision or status-protocol error occurred.
+    Failed,
+}
+
 /// Which phase of sandbox setup failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -12,6 +23,14 @@ pub enum Stage {
     Clone,
     /// UID/GID map writing failed (parent-side).
     IdMap,
+    /// Parent-to-child setup synchronization failed.
+    Sync,
+    /// Signal-mask or signal-forwarding setup failed.
+    Signal,
+    /// Waiting for sandbox completion failed.
+    Wait,
+    /// The child status protocol was invalid or unreadable.
+    Status,
     /// The child process reported a failure via the status pipe.
     Child(ChildStage),
 }
@@ -21,6 +40,10 @@ impl fmt::Display for Stage {
         match self {
             Stage::Clone => write!(f, "clone"),
             Stage::IdMap => write!(f, "idmap"),
+            Stage::Sync => write!(f, "sync"),
+            Stage::Signal => write!(f, "signal"),
+            Stage::Wait => write!(f, "wait"),
+            Stage::Status => write!(f, "status"),
             Stage::Child(s) => write!(f, "child:{s:?}"),
         }
     }
@@ -46,6 +69,28 @@ pub enum Error {
         detail: i32,
         exit_code: i32,
         message: String,
+    },
+
+    /// A live sandbox could not be terminated and reaped after an error.
+    #[error("sandbox cleanup failed while {context}: {source}")]
+    Cleanup {
+        context: String,
+        source: std::io::Error,
+    },
+
+    /// Supervised start is only available for once mode.
+    #[error("supervised start is unavailable in execve mode")]
+    SupervisionUnavailable,
+
+    /// Supervised cancellation requires a dedicated PID namespace.
+    #[error("supervised start requires the PID namespace")]
+    PidNamespaceRequired,
+
+    /// An operation cannot proceed after a terminal lifecycle failure.
+    #[error("cannot {operation}: supervised sandbox is {state:?}")]
+    Lifecycle {
+        operation: &'static str,
+        state: SandboxState,
     },
 
     /// A logical error with no underlying OS error.

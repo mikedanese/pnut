@@ -7,7 +7,7 @@ use super::action_to_ret;
 use super::expr::{ExprBuf, Loc, generate_expr};
 use super::ranges::{ConditionalMapping, RangeAction, SyscallRange, normalize_ranges};
 use super::{
-    AUDIT_ARCH_X86_64, BPF_JMP_JA, BPF_JMP_JEQ_K, BPF_LD_W_ABS, BPF_RET_K, MAX_JUMP, OFFSET_ARCH,
+    AUDIT_ARCH_NATIVE, BPF_JMP_JA, BPF_JMP_JEQ_K, BPF_LD_W_ABS, BPF_RET_K, MAX_JUMP, OFFSET_ARCH,
     OFFSET_NR,
 };
 
@@ -309,7 +309,7 @@ impl ReverseCodegen {
     /// Emit the fixed seccomp prelude in reverse order.
     ///
     /// After the final buffer reversal the program starts with:
-    /// `load arch -> jeq AUDIT_ARCH_X86_64 -> kill_process -> load nr`.
+    /// `load arch -> jeq native audit arch -> kill_process -> load nr`.
     fn emit_arch_prelude(&mut self) {
         self.emit_stmt(BPF_LD_W_ABS, OFFSET_NR);
         self.emit_stmt(BPF_RET_K, libc::SECCOMP_RET_KILL_PROCESS);
@@ -317,7 +317,7 @@ impl ReverseCodegen {
             code: BPF_JMP_JEQ_K,
             jt: 1,
             jf: 0,
-            k: AUDIT_ARCH_X86_64,
+            k: AUDIT_ARCH_NATIVE,
         });
         self.emit_stmt(BPF_LD_W_ABS, OFFSET_ARCH);
     }

@@ -21,7 +21,7 @@ kafel/          Standalone seccomp-bpf policy compiler (Kafel DSL to BPF).
 
 ## Run Modes
 
-- **Once** (default): Parent creates the sandbox via `clone3`, child calls `pnut_child::run()`, parent supervises with pidfd + signalfd poll loop, forwards signals, propagates exit status.
+- **Once** (default): Parent creates sandbox init via `clone3`, returns typed caller-owned supervision when requested, and uses pidfd identity for cancellation and completion. With a PID namespace, sandbox init remains a dedicated PID-1 reaper and launches target as its descendant. `Sandbox::run()` is the blocking compatibility wrapper with signalfd forwarding.
 
 - **Execve**: Calling process `unshare`s namespaces, writes its own ID maps, calls `pnut_child::run()` in-process (no fork). The process replaces itself with the target command. Useful when invoked as a wrapper by a process manager.
 
@@ -53,9 +53,9 @@ pnut/src/
                       LandlockConfig, IdMap, Command, ProcessOptions,
                       RunMode, SeccompSource
   mount.rs            MountEntry enum (Bind/Tmpfs/Proc/Mqueue/File), Table
-  error.rs            Error, BuildError, Stage (Clone/IdMap/Child)
+  error.rs            Error, BuildError, lifecycle state and stages
   seccomp.rs          Seccomp policy compilation (Kafel → BPF)
-  sandbox.rs          Sandbox, TryFrom<SandboxBuilder>, run()
+  sandbox.rs          Sandbox, TryFrom<SandboxBuilder>, start(), run()
   sandbox/parent.rs   Once mode: clone3, ID maps, pidfd supervision,
                       signal forwarding, ChildFailure decoding
   sandbox/standalone.rs  Execve mode: unshare + in-process exec
@@ -68,7 +68,7 @@ pnut/src/
 pnut-child/src/
   lib.rs              #![no_std], public exports
   spec.rs             ChildSpec, ExecSpec, MountPlan, EnvSpec, etc.
-  runtime.rs          run() — 19-stage execution sequence
+  runtime.rs          direct target setup plus dedicated PID-1 reaper
   report.rs           ChildFailure, Stage, Reporter
   mount/mod.rs        Mount tree construction (new mount API)
   mount/syscall.rs    Raw mount syscall wrappers
@@ -80,7 +80,7 @@ pnut-child/src/
   seccomp.rs          Seccomp filter installation
   rlimit.rs           Resource limit application
   net.rs              Loopback bring-up
-  process.rs          prctl, execve, sethostname wrappers
+  process.rs          prctl, target clone, signal, wait, execve wrappers
   io.rs               Raw read/write helpers
   error.rs            Minimal Errno type
 ```
@@ -122,49 +122,73 @@ libc locks — safe even when forking from a multi-threaded process.
  6. Write /proc/<child>/setgroups → "deny"
  7. Write /proc/<child>/uid_map
  8. Write /proc/<child>/gid_map
- 9. Write byte to sync pipe (unblocks child)
-10. Poll on pidfd + signalfd:
-    - Signal received → forward to child via pidfd_send_signal
-    - pidfd readable → child exited, collect status via waitpid
-11. Read status pipe → decode ChildFailure (if any)
-12. Return exit code or Error::ChildSetup
+ 9. Write byte to sync pipe (unblocks sandbox init)
+10. Return `SandboxHandle` for caller-owned supervision, or enter the
+    compatibility signalfd loop used by `Sandbox::run()`
+11. Observe, signal, and cancel through pidfd identity only
+12. Reap sandbox init with `waitid(P_PIDFD)`
+13. Read fixed-size status pipe → decode ChildFailure (if any)
+14. Cache exit code or return typed setup/cleanup failure
 ```
 
-### Child (pnut_child::run)
+### PID-namespace child (`pnut_child::run_as_pid1`)
 
 ```
  1. PR_SET_PDEATHSIG(SIGKILL)           — die if parent dies
  2. Verify parent still alive            — race check
  3. Read sync pipe                       — wait for ID maps
- 4. PR_SET_DUMPABLE                      — prevent ptrace
- 5. Mount setup:
+ 4. Set PID 1 non-dumpable
+ 5. Install caught, blocked terminal signals + SIGCHLD
+ 6. Raw clone target descendant          — no atfork handlers or allocation
+ 7. Close all PID-1 descriptors except private status reporting
+ 8. PID 1 loop:
+    - Forward terminal signals to known-live target
+    - waitpid(-1, WNOHANG) target and adopted orphans
+    - Preserve target numeric exit status
+    - Exit only after waitpid reports ECHILD
+```
+
+Cancellation sends `SIGKILL` to PID 1 through its pidfd. Linux then destroys
+the complete PID namespace, including descendants that changed session or
+process group, double-forked, daemonized, or outlived target parent. Reaping
+PID 1 is terminal proof that namespace contains no process.
+
+### Target descendant setup
+
+```
+ 1. Create nested user namespace and map current outer UID/GID
+ 2. Create requested non-PID namespaces owned by nested user namespace
+ 3. Reset PID-1 signal handlers and unblock supervision signals
+ 4. Relocate private status fd away from caller-controlled fd actions
+ 5. PR_SET_DUMPABLE                      — prevent ptrace
+ 6. Mount setup:
     a. mount_setattr("/", AT_RECURSIVE, MS_PRIVATE)
     b. fsopen("tmpfs") → fsmount → move_mount (root)
     c. Process mount entries (bind/tmpfs/proc/mqueue/file) fd-relative
     d. Setup /dev (tmpfs + device bind mounts + devpts + symlinks)
     e. fchdir(root_fd) + pivot_root(".", ".") + umount2(".", MNT_DETACH)
- 6. sethostname                          — requires UTS namespace
- 7. Bring up loopback                    — requires NET namespace
- 8. setrlimit for each resource
- 9. Landlock: create_ruleset → add_rule (path/net) → restrict_self
-10. Assemble envp from scratch buffers   — no-alloc
-11. capset: drop all except keep-list
-12. setsid                               — disconnect from terminal
-13. Apply fd actions (dup2) + close_other_fds (close_range)
-14. PR_SET_TSC (x86 only)
-15. PR_SET_NO_NEW_PRIVS                  — required for seccomp
-16. PR_SET_MDWE                          — W^X enforcement
-17. seccomp(SECCOMP_SET_MODE_FILTER)     — MUST BE LAST
-18. chdir(cwd)
-19. execve(path, argv, envp)
-20. On failure: write ChildFailure to status_fd, _exit(126/127)
+ 7. sethostname                          — requires UTS namespace
+ 8. Bring up loopback                    — requires NET namespace
+ 9. setrlimit for each resource
+10. Landlock: create_ruleset → add_rule (path/net) → restrict_self
+11. Assemble envp from scratch buffers   — no-alloc
+12. capset: drop all except keep-list
+13. setsid                               — disconnect from terminal
+14. Apply fd actions (dup2) + close_other_fds (close_range)
+15. PR_SET_TSC (x86 only)
+16. PR_SET_NO_NEW_PRIVS                  — required for seccomp
+17. PR_SET_MDWE                          — W^X enforcement
+18. seccomp(SECCOMP_SET_MODE_FILTER)     — MUST BE LAST
+19. chdir(cwd)
+20. execve(path, argv, envp)
+21. On failure: write fixed-size ChildFailure to status_fd, _exit(126/127)
 ```
 
 ## Error Propagation
 
-- **Parent-side errors** (clone3 fails, ID map write fails): returned as `Error::Setup { stage: Stage::Clone/IdMap }`.
+- **Parent-side errors before clone** return directly. Every error after a successful clone first sends `SIGKILL` through pidfd and reaps sandbox init. Cleanup failures return `Error::Cleanup` and are never converted to success.
 - **Child-side errors**: child writes a 16-byte `ChildFailure` to the status pipe. Parent decodes it into `Error::ChildSetup { stage, errno, detail, message }`. Library users get programmatic access to the failing stage.
-- **Successful exec**: status pipe write end closes via CLOEXEC, parent reads 0 bytes.
+- **Successful exec**: target's status pipe write end closes via CLOEXEC. PID 1 keeps supervision alive until all descendants are reaped; parent reads the bounded record only after PID 1 completion.
 - **Exit codes**: 127 = command not found (ENOENT), 126 = setup/permission failure, 128+N = signal death.
 
 ## Unprivileged by Design
@@ -190,7 +214,7 @@ pnut runs entirely without root, setuid, or special capabilities. The only kerne
 | Capability dropping | `capset` with precomputed bitmasks |
 | rlimits | `setrlimit()` — can lower soft, raise up to hard |
 | Environment | No-alloc assembly from scratch buffers in child |
-| Process supervision | pidfd + signalfd poll loop, `pidfd_send_signal` |
+| Process supervision | typed handle, `pidfd_send_signal`, `waitid(P_PIDFD)`, PID-1 reaper |
 
 ## Config Format
 

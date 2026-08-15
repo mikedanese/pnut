@@ -25,7 +25,7 @@ mod spec;
 
 pub use fd::FdAction;
 pub use report::{ChildFailure, Stage};
-pub use runtime::run;
+pub use runtime::{run, run_as_pid1, run_supervised};
 pub use spec::{
     BindMount, CapsSpec, ChildSpec, EnvBinding, EnvSpec, EnvStorage, ExecSpec, FdSpec, FileMount,
     HidePid, LandlockNetRule, LandlockPathRule, LandlockRulesetAttr, LandlockSpec, MountEntry,

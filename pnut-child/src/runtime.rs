@@ -18,7 +18,82 @@ const EXIT_COMMAND_NOT_FOUND: libc::c_int = 127;
 
 pub fn run(spec: &mut ChildSpec<'_>) -> ! {
     let reporter = Reporter::new(spec.status_fd);
+    bootstrap(spec, reporter);
 
+    run_target(spec, reporter)
+}
+
+/// Run a direct once-mode target after removing parent supervision signals
+/// from its inherited mask.
+pub fn run_supervised(spec: &mut ChildSpec<'_>) -> ! {
+    let reporter = Reporter::new(spec.status_fd);
+    bootstrap(spec, reporter);
+
+    let signals = match process::inherited_supervision_signals() {
+        Ok(signals) => signals,
+        Err(err) => {
+            let _ = reporter.report_errno(Stage::ParentCheck, err, 2, EXIT_SETUP_FAILED);
+            process::exit_immediately(EXIT_SETUP_FAILED);
+        }
+    };
+    if let Err(err) = process::unblock_supervision_signals(&signals) {
+        let _ = reporter.report_errno(Stage::ParentCheck, err, 3, EXIT_SETUP_FAILED);
+        process::exit_immediately(EXIT_SETUP_FAILED);
+    }
+
+    run_target(spec, reporter)
+}
+
+/// Run as dedicated PID-namespace init and launch target as a descendant.
+pub fn run_as_pid1(spec: &mut ChildSpec<'_>, target_namespace_flags: u64) -> ! {
+    let reporter = Reporter::new(spec.status_fd);
+    bootstrap(spec, reporter);
+
+    if let Err(err) = process::prctl_set(Prctl::Dumpable, 0, 0, 0, 0) {
+        let _ = reporter.report_errno(Stage::Dumpable, err, 1, EXIT_SETUP_FAILED);
+        process::exit_immediately(EXIT_SETUP_FAILED);
+    }
+
+    let signals = match process::prepare_pid1_signals() {
+        Ok(signals) => signals,
+        Err(err) => {
+            let _ = reporter.report_errno(Stage::ParentCheck, err, 2, EXIT_SETUP_FAILED);
+            process::exit_immediately(EXIT_SETUP_FAILED);
+        }
+    };
+
+    let target = match process::clone_target() {
+        Ok(0) => {
+            if let Err(err) = process::isolate_target(target_namespace_flags) {
+                let _ = reporter.report_errno(Stage::Exec, err, -8, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+            if let Err(err) = process::reset_target_signals() {
+                let _ = reporter.report_errno(Stage::Exec, err, -9, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+            if let Err(err) = process::unblock_supervision_signals(&signals) {
+                let _ = reporter.report_errno(Stage::ParentCheck, err, 3, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+            run_target(spec, reporter)
+        }
+        Ok(pid) => pid,
+        Err(err) => {
+            let _ = reporter.report_errno(Stage::Exec, err, -1, EXIT_SETUP_FAILED);
+            process::exit_immediately(EXIT_SETUP_FAILED);
+        }
+    };
+
+    if let Err(err) = fd::close_all_except(spec.status_fd.unwrap_or(-1)) {
+        let _ = reporter.report_errno(Stage::Fd, err, 2, EXIT_SETUP_FAILED);
+        process::exit_immediately(EXIT_SETUP_FAILED);
+    }
+
+    reap_pid_namespace(target, &signals, reporter)
+}
+
+fn bootstrap(spec: &mut ChildSpec<'_>, reporter: Reporter) {
     if let Some(sig) = spec.process.pdeathsig
         && let Err(err) =
             process::prctl_set(Prctl::ParentDeathSignal, sig as libc::c_ulong, 0, 0, 0)
@@ -37,6 +112,78 @@ pub fn run(spec: &mut ChildSpec<'_>) -> ! {
         if let Err(err) = sync_result {
             let _ = reporter.report_errno(Stage::SyncWait, err, 0, EXIT_SETUP_FAILED);
             process::exit_immediately(EXIT_SETUP_FAILED);
+        }
+        spec.sync_fd = None;
+    }
+}
+
+fn reap_pid_namespace(target: libc::pid_t, signals: &libc::sigset_t, reporter: Reporter) -> ! {
+    let mut target_alive = true;
+    let mut target_exit_code = None;
+
+    loop {
+        let mut status = 0;
+        match process::wait_any(&mut status) {
+            Ok(pid) if pid > 0 => {
+                if pid == target {
+                    target_alive = false;
+                    target_exit_code = process::wait_status_exit_code(status);
+                    if target_exit_code.is_none() {
+                        let _ = reporter.report_logic(Stage::Exec, -2, EXIT_SETUP_FAILED);
+                        process::exit_immediately(EXIT_SETUP_FAILED);
+                    }
+                }
+                continue;
+            }
+            Ok(0) => {}
+            Ok(_) => {
+                let _ = reporter.report_logic(Stage::Exec, -3, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+            Err(err) if err.0 == libc::ECHILD => {
+                if let Some(code) = target_exit_code {
+                    process::exit_immediately(code);
+                }
+                let _ = reporter.report_logic(Stage::Exec, -4, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+            Err(err) if err.0 == libc::EINTR => continue,
+            Err(err) => {
+                let _ = reporter.report_errno(Stage::Exec, err, -5, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+        }
+
+        let signal = match process::wait_supervision_signal(signals) {
+            Ok(signal) => signal,
+            Err(err) => {
+                let _ = reporter.report_errno(Stage::Exec, err, -6, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
+        };
+        if signal == libc::SIGCHLD || !target_alive {
+            continue;
+        }
+        if let Err(err) = process::signal_target(target, signal)
+            && err.0 != libc::ESRCH
+        {
+            let _ = reporter.report_errno(Stage::Exec, err, -7, EXIT_SETUP_FAILED);
+            process::exit_immediately(EXIT_SETUP_FAILED);
+        }
+    }
+}
+
+fn run_target(spec: &mut ChildSpec<'_>, mut reporter: Reporter) -> ! {
+    if let Some(status_fd) = spec.status_fd {
+        match fd::relocate_private_fd(status_fd, spec.fds.actions) {
+            Ok(relocated) => {
+                spec.status_fd = Some(relocated);
+                reporter = Reporter::new(spec.status_fd);
+            }
+            Err(err) => {
+                let _ = reporter.report_errno(Stage::Fd, err, 3, EXIT_SETUP_FAILED);
+                process::exit_immediately(EXIT_SETUP_FAILED);
+            }
         }
     }
 
@@ -131,7 +278,7 @@ pub fn run(spec: &mut ChildSpec<'_>) -> ! {
         let tsc_result =
             process::prctl_set(Prctl::Tsc, libc::PR_TSC_SIGSEGV as libc::c_ulong, 0, 0, 0);
         #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-        let tsc_result = Err(crate::error::Errno::new(libc::EOPNOTSUPP));
+        let tsc_result: crate::error::Result<()> = Err(crate::error::Errno::new(libc::EOPNOTSUPP));
 
         if let Err(err) = tsc_result {
             let _ = reporter.report_errno(Stage::Tsc, err, 0, EXIT_SETUP_FAILED);

@@ -39,7 +39,15 @@ pub enum FdAction {
 /// EINTR is not retried.
 pub fn close(fd: libc::c_int) -> Result<()> {
     let ret = unsafe { libc::close(fd) };
-    if ret == 0 { Ok(()) } else { Err(Errno::last()) }
+    if ret == 0 {
+        return Ok(());
+    }
+    let error = Errno::last();
+    if error.0 == libc::EINTR {
+        Ok(())
+    } else {
+        Err(error)
+    }
 }
 
 /// Duplicate `src` onto `dst`.
@@ -65,6 +73,52 @@ pub fn apply_actions(actions: &[FdAction]) -> Result<()> {
             FdAction::Dup2 { .. } => {}
             FdAction::Close(fd) => close(fd)?,
         }
+    }
+    Ok(())
+}
+
+/// Duplicate a private runtime descriptor onto an unused number absent from
+/// every caller-controlled fd action and preserve close-on-exec.
+pub(crate) fn relocate_private_fd(
+    private_fd: libc::c_int,
+    actions: &[FdAction],
+) -> Result<libc::c_int> {
+    if private_fd < 0 {
+        return Err(Errno::new(libc::EBADF));
+    }
+
+    let mut minimum = 3;
+    loop {
+        let ret = unsafe { libc::fcntl(private_fd, libc::F_DUPFD_CLOEXEC, minimum) };
+        if ret < 0 {
+            return Err(Errno::last());
+        }
+        let referenced = actions.iter().any(|action| match *action {
+            FdAction::Dup2 { src, dst } => ret == src || ret == dst,
+            FdAction::Close(fd) => ret == fd,
+        });
+        if referenced {
+            close(ret)?;
+            minimum = ret.checked_add(1).ok_or(Errno::new(libc::EMFILE))?;
+            continue;
+        }
+        close(private_fd)?;
+        return Ok(ret);
+    }
+}
+
+/// Close every inherited descriptor except one private runtime descriptor.
+pub(crate) fn close_all_except(private_fd: libc::c_int) -> Result<()> {
+    if private_fd < 0 {
+        return close_range(0, u32::MAX);
+    }
+
+    let private_fd = private_fd as u32;
+    if private_fd > 0 {
+        close_range(0, private_fd - 1)?;
+    }
+    if private_fd < u32::MAX {
+        close_range(private_fd + 1, u32::MAX)?;
     }
     Ok(())
 }
@@ -122,4 +176,39 @@ fn close_range(first: u32, last: u32) -> Result<()> {
 
     let ret = unsafe { libc::syscall(libc::SYS_close_range, first, last, 0u32) };
     if ret == 0 { Ok(()) } else { Err(Errno::last()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_fd_relocation_skips_every_caller_action_number() {
+        let mut pipe = [-1; 2];
+        assert_eq!(
+            unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) },
+            0
+        );
+        let first_free = unsafe { libc::fcntl(pipe[1], libc::F_DUPFD_CLOEXEC, 3) };
+        assert!(first_free >= 3);
+        assert_eq!(unsafe { libc::close(first_free) }, 0);
+
+        let actions = [
+            FdAction::Dup2 {
+                src: first_free,
+                dst: first_free + 1,
+            },
+            FdAction::Close(first_free + 2),
+        ];
+        let relocated = relocate_private_fd(pipe[1], &actions).unwrap();
+
+        assert!(relocated > first_free + 2);
+        assert_eq!(unsafe { libc::fcntl(pipe[1], libc::F_GETFD) }, -1);
+        assert_ne!(
+            unsafe { libc::fcntl(relocated, libc::F_GETFD) } & libc::FD_CLOEXEC,
+            0
+        );
+        assert_eq!(unsafe { libc::close(pipe[0]) }, 0);
+        assert_eq!(unsafe { libc::close(relocated) }, 0);
+    }
 }

@@ -10,7 +10,10 @@ const ALLOW: u32 = libc::SECCOMP_RET_ALLOW;
 const KILL: u32 = libc::SECCOMP_RET_KILL;
 const KILL_PROCESS: u32 = libc::SECCOMP_RET_KILL_PROCESS;
 const LOG: u32 = libc::SECCOMP_RET_LOG;
-const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_00B7;
 
 // ============================================================================
 // Action Correctness Tests
@@ -20,8 +23,8 @@ const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
 fn semantic_allow_action() {
     let prog = crate::compile("POLICY p { ALLOW { read } } USE p DEFAULT KILL").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data), ALLOW);
@@ -31,8 +34,8 @@ fn semantic_allow_action() {
 fn semantic_kill_action() {
     let prog = crate::compile("POLICY p { KILL { read } } USE p DEFAULT ALLOW").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data), KILL);
@@ -42,8 +45,8 @@ fn semantic_kill_action() {
 fn semantic_errno_action() {
     let prog = crate::compile("POLICY p { ERRNO(13) { read } } USE p DEFAULT ALLOW").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     let result = run_bpf(prog.instructions(), &data);
@@ -54,8 +57,8 @@ fn semantic_errno_action() {
 fn semantic_trap_action() {
     let prog = crate::compile("POLICY p { TRAP(7) { read } } USE p DEFAULT ALLOW").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     let result = run_bpf(prog.instructions(), &data);
@@ -66,8 +69,8 @@ fn semantic_trap_action() {
 fn semantic_trace_action() {
     let prog = crate::compile("POLICY p { TRACE(42) { read } } USE p DEFAULT ALLOW").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     let result = run_bpf(prog.instructions(), &data);
@@ -78,8 +81,8 @@ fn semantic_trace_action() {
 fn semantic_log_action() {
     let prog = crate::compile("POLICY p { LOG { read } } USE p DEFAULT ALLOW").unwrap();
     let data = SeccompData {
-        nr: 0, // read
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32, // read
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data), LOG);
@@ -95,8 +98,8 @@ fn semantic_arch_check_correct() {
 
     // Correct arch should enter the policy
     let data = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data), ALLOW);
@@ -108,8 +111,8 @@ fn semantic_arch_check_wrong() {
 
     // Wrong arch should be killed immediately (before policy is checked)
     let data = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64 ^ 1, // flip a bit
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE ^ 1, // flip a bit
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data), KILL_PROCESS);
@@ -129,15 +132,15 @@ fn semantic_64bit_gt_high_word_dominant() {
             .unwrap();
 
     let data_fail = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0xFFFF_FFFF, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
 
     let data_pass = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0001, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
@@ -153,15 +156,15 @@ fn semantic_64bit_gt_equal_hi_uses_lo() {
             .unwrap();
 
     let data_fail = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0005, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
 
     let data_pass = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0006, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
@@ -177,15 +180,15 @@ fn semantic_64bit_ge_boundary() {
             .unwrap();
 
     let data_fail = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0xFFFF_FFFF, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
 
     let data_pass = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0000, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
@@ -201,15 +204,15 @@ fn semantic_64bit_lt_high_word() {
             .unwrap();
 
     let data_pass = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0xFFFF_FFFF, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
 
     let data_fail = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0000, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
@@ -224,16 +227,16 @@ fn semantic_64bit_le() {
 
     // hi=1, lo=6: > 0x100000005, should fail
     let data_fail = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0006, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
 
     // hi=1, lo=5: == 0x100000005, should pass
     let data_pass = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0x1_0000_0005, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
@@ -253,24 +256,24 @@ fn semantic_masked_eq() {
 
     // fd=2 (0b10): (2 & 3) = 2 → ALLOW
     let data_pass = SeccompData {
-        nr: 1, // write
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_write as u32, // write
+        arch: AUDIT_ARCH_NATIVE,
         args: [2, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
 
     // fd=6 (0b110): (6 & 3) = 2 → ALLOW
     let data_pass2 = SeccompData {
-        nr: 1,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_write as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [6, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass2), ALLOW);
 
     // fd=3 (0b11): (3 & 3) = 3 → KILL
     let data_fail = SeccompData {
-        nr: 1,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_write as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [3, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
@@ -287,16 +290,16 @@ fn semantic_masked_ne() {
 
     // fd=1: (1 & 3) != 0 → ALLOW
     let data_pass = SeccompData {
-        nr: 1,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_write as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [1, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_pass), ALLOW);
 
     // fd=0: (0 & 3) == 0 → KILL
     let data_fail = SeccompData {
-        nr: 1,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_write as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0, 0, 0, 0, 0, 0],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_fail), KILL);
@@ -314,14 +317,15 @@ fn semantic_coverage_property() {
     for nr in 0..1024 {
         let data = SeccompData {
             nr: nr as u32,
-            arch: AUDIT_ARCH_X86_64,
+            arch: AUDIT_ARCH_NATIVE,
             args: [0; 6],
         };
         let result = run_bpf(prog.instructions(), &data);
 
-        let expected = match nr {
-            0 | 1 => ALLOW, // read, write
-            _ => KILL,
+        let expected = if nr == libc::SYS_read || nr == libc::SYS_write {
+            ALLOW
+        } else {
+            KILL
         };
 
         assert_eq!(
@@ -354,7 +358,7 @@ fn semantic_multiple_allowed_ranges() {
     for (nr, expected) in cases {
         let data = SeccompData {
             nr: nr as u32,
-            arch: AUDIT_ARCH_X86_64,
+            arch: AUDIT_ARCH_NATIVE,
             args: [0; 6],
         };
         assert_eq!(
@@ -379,18 +383,18 @@ fn semantic_builtin_prelude_allow_default_policy() {
     )
     .unwrap();
 
-    // read (0) should be in allow_default_policy
+    // Native read should be in allow_default_policy.
     let data_read = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_read), ALLOW);
 
-    // ptrace (101 on x86_64) should be killed
+    // Native ptrace should be killed.
     let data_ptrace = SeccompData {
-        nr: 101,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_ptrace as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_ptrace), KILL);
@@ -404,18 +408,18 @@ fn semantic_builtin_prelude_allow_system_malloc() {
     )
     .unwrap();
 
-    // brk (12 on x86_64) should be allowed
+    // Native brk should be allowed.
     let data_brk = SeccompData {
-        nr: 12,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_brk as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_brk), ALLOW);
 
-    // read (0) is not in allow_system_malloc
+    // Native read is not in allow_system_malloc.
     let data_read = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_read), KILL);
@@ -430,26 +434,26 @@ fn semantic_builtin_prelude_multiple() {
     )
     .unwrap();
 
-    // read (0) is in allow_default_policy
+    // Native read is in allow_default_policy.
     let data_read = SeccompData {
-        nr: 0,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_read as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_read), ALLOW);
 
-    // brk (12) is in allow_system_malloc
+    // Native brk is in allow_system_malloc.
     let data_brk = SeccompData {
-        nr: 12,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_brk as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_brk), ALLOW);
 
-    // ptrace (101) is in neither
+    // Native ptrace is in neither.
     let data_ptrace = SeccompData {
-        nr: 101,
-        arch: AUDIT_ARCH_X86_64,
+        nr: libc::SYS_ptrace as u32,
+        arch: AUDIT_ARCH_NATIVE,
         args: [0; 6],
     };
     assert_eq!(run_bpf(prog.instructions(), &data_ptrace), KILL);

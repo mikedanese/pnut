@@ -100,19 +100,27 @@ impl Policy {
 // Syscall name -> number mapping
 // ---------------------------------------------------------------------------
 
-/// Resolve a syscall name to its x86_64 number via `libc::SYS_*` constants.
+/// Resolve a syscall name to its number for the compilation target.
+///
+/// Names for legacy syscalls absent from the target architecture resolve as
+/// [`Error::UnknownSyscall`] rather than being assigned another architecture's
+/// number or silently translated to a different syscall.
 pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
     // Build the mapping from well-known names. We use a match on string
-    // slices rather than a HashMap for zero-allocation lookup. This covers
-    // all x86_64 syscalls exposed by libc.
+    // slices rather than a HashMap for zero-allocation lookup. cfg-gated arms
+    // keep numbers tied to syscalls actually present on the target ABI.
     let nr: i64 = match name {
         "read" => libc::SYS_read,
         "write" => libc::SYS_write,
+        #[cfg(target_arch = "x86_64")]
         "open" => libc::SYS_open,
         "close" => libc::SYS_close,
+        #[cfg(target_arch = "x86_64")]
         "stat" => libc::SYS_stat,
         "fstat" => libc::SYS_fstat,
+        #[cfg(target_arch = "x86_64")]
         "lstat" => libc::SYS_lstat,
+        #[cfg(target_arch = "x86_64")]
         "poll" => libc::SYS_poll,
         "lseek" => libc::SYS_lseek,
         "mmap" => libc::SYS_mmap,
@@ -129,8 +137,11 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "pwrite64" => libc::SYS_pwrite64,
         "readv" => libc::SYS_readv,
         "writev" => libc::SYS_writev,
+        #[cfg(target_arch = "x86_64")]
         "access" => libc::SYS_access,
+        #[cfg(target_arch = "x86_64")]
         "pipe" => libc::SYS_pipe,
+        #[cfg(target_arch = "x86_64")]
         "select" => libc::SYS_select,
         "sched_yield" => libc::SYS_sched_yield,
         "mremap" => libc::SYS_mremap,
@@ -141,13 +152,17 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "shmat" => libc::SYS_shmat,
         "shmctl" => libc::SYS_shmctl,
         "dup" => libc::SYS_dup,
+        #[cfg(target_arch = "x86_64")]
         "dup2" => libc::SYS_dup2,
+        #[cfg(target_arch = "x86_64")]
         "pause" => libc::SYS_pause,
         "nanosleep" => libc::SYS_nanosleep,
         "getitimer" => libc::SYS_getitimer,
+        #[cfg(target_arch = "x86_64")]
         "alarm" => libc::SYS_alarm,
         "setitimer" => libc::SYS_setitimer,
         "getpid" => libc::SYS_getpid,
+        #[cfg(target_arch = "x86_64")]
         "sendfile" => libc::SYS_sendfile,
         "socket" => libc::SYS_socket,
         "connect" => libc::SYS_connect,
@@ -165,7 +180,9 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "setsockopt" => libc::SYS_setsockopt,
         "getsockopt" => libc::SYS_getsockopt,
         "clone" => libc::SYS_clone,
+        #[cfg(target_arch = "x86_64")]
         "fork" => libc::SYS_fork,
+        #[cfg(target_arch = "x86_64")]
         "vfork" => libc::SYS_vfork,
         "execve" => libc::SYS_execve,
         "exit" => libc::SYS_exit,
@@ -186,22 +203,34 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "fdatasync" => libc::SYS_fdatasync,
         "truncate" => libc::SYS_truncate,
         "ftruncate" => libc::SYS_ftruncate,
+        #[cfg(target_arch = "x86_64")]
         "getdents" => libc::SYS_getdents,
         "getcwd" => libc::SYS_getcwd,
         "chdir" => libc::SYS_chdir,
         "fchdir" => libc::SYS_fchdir,
+        #[cfg(target_arch = "x86_64")]
         "rename" => libc::SYS_rename,
+        #[cfg(target_arch = "x86_64")]
         "mkdir" => libc::SYS_mkdir,
+        #[cfg(target_arch = "x86_64")]
         "rmdir" => libc::SYS_rmdir,
+        #[cfg(target_arch = "x86_64")]
         "creat" => libc::SYS_creat,
+        #[cfg(target_arch = "x86_64")]
         "link" => libc::SYS_link,
+        #[cfg(target_arch = "x86_64")]
         "unlink" => libc::SYS_unlink,
+        #[cfg(target_arch = "x86_64")]
         "symlink" => libc::SYS_symlink,
+        #[cfg(target_arch = "x86_64")]
         "readlink" => libc::SYS_readlink,
+        #[cfg(target_arch = "x86_64")]
         "chmod" => libc::SYS_chmod,
         "fchmod" => libc::SYS_fchmod,
+        #[cfg(target_arch = "x86_64")]
         "chown" => libc::SYS_chown,
         "fchown" => libc::SYS_fchown,
+        #[cfg(target_arch = "x86_64")]
         "lchown" => libc::SYS_lchown,
         "umask" => libc::SYS_umask,
         "gettimeofday" => libc::SYS_gettimeofday,
@@ -219,6 +248,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "getegid" => libc::SYS_getegid,
         "setpgid" => libc::SYS_setpgid,
         "getppid" => libc::SYS_getppid,
+        #[cfg(target_arch = "x86_64")]
         "getpgrp" => libc::SYS_getpgrp,
         "setsid" => libc::SYS_setsid,
         "setreuid" => libc::SYS_setreuid,
@@ -240,12 +270,16 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "rt_sigqueueinfo" => libc::SYS_rt_sigqueueinfo,
         "rt_sigsuspend" => libc::SYS_rt_sigsuspend,
         "sigaltstack" => libc::SYS_sigaltstack,
+        #[cfg(target_arch = "x86_64")]
         "utime" => libc::SYS_utime,
+        #[cfg(target_arch = "x86_64")]
         "mknod" => libc::SYS_mknod,
         "personality" => libc::SYS_personality,
+        #[cfg(target_arch = "x86_64")]
         "ustat" => libc::SYS_ustat,
         "statfs" => libc::SYS_statfs,
         "fstatfs" => libc::SYS_fstatfs,
+        #[cfg(target_arch = "x86_64")]
         "sysfs" => libc::SYS_sysfs,
         "getpriority" => libc::SYS_getpriority,
         "setpriority" => libc::SYS_setpriority,
@@ -263,6 +297,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "vhangup" => libc::SYS_vhangup,
         "pivot_root" => libc::SYS_pivot_root,
         "prctl" => libc::SYS_prctl,
+        #[cfg(target_arch = "x86_64")]
         "arch_prctl" => libc::SYS_arch_prctl,
         "adjtimex" => libc::SYS_adjtimex,
         "setrlimit" => libc::SYS_setrlimit,
@@ -277,6 +312,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "reboot" => libc::SYS_reboot,
         "sethostname" => libc::SYS_sethostname,
         "setdomainname" => libc::SYS_setdomainname,
+        #[cfg(target_arch = "x86_64")]
         "ioperm" => libc::SYS_ioperm,
         "init_module" => libc::SYS_init_module,
         "delete_module" => libc::SYS_delete_module,
@@ -296,6 +332,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "lremovexattr" => libc::SYS_lremovexattr,
         "fremovexattr" => libc::SYS_fremovexattr,
         "tkill" => libc::SYS_tkill,
+        #[cfg(target_arch = "x86_64")]
         "time" => libc::SYS_time,
         "futex" => libc::SYS_futex,
         "sched_setaffinity" => libc::SYS_sched_setaffinity,
@@ -305,11 +342,13 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "io_getevents" => libc::SYS_io_getevents,
         "io_submit" => libc::SYS_io_submit,
         "io_cancel" => libc::SYS_io_cancel,
+        #[cfg(target_arch = "x86_64")]
         "epoll_create" => libc::SYS_epoll_create,
         "getdents64" => libc::SYS_getdents64,
         "set_tid_address" => libc::SYS_set_tid_address,
         "restart_syscall" => libc::SYS_restart_syscall,
         "semtimedop" => libc::SYS_semtimedop,
+        #[cfg(target_arch = "x86_64")]
         "fadvise64" => libc::SYS_fadvise64,
         "timer_create" => libc::SYS_timer_create,
         "timer_settime" => libc::SYS_timer_settime,
@@ -321,9 +360,11 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "clock_getres" => libc::SYS_clock_getres,
         "clock_nanosleep" => libc::SYS_clock_nanosleep,
         "exit_group" => libc::SYS_exit_group,
+        #[cfg(target_arch = "x86_64")]
         "epoll_wait" => libc::SYS_epoll_wait,
         "epoll_ctl" => libc::SYS_epoll_ctl,
         "tgkill" => libc::SYS_tgkill,
+        #[cfg(target_arch = "x86_64")]
         "utimes" => libc::SYS_utimes,
         "mbind" => libc::SYS_mbind,
         "set_mempolicy" => libc::SYS_set_mempolicy,
@@ -341,6 +382,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "keyctl" => libc::SYS_keyctl,
         "ioprio_set" => libc::SYS_ioprio_set,
         "ioprio_get" => libc::SYS_ioprio_get,
+        #[cfg(target_arch = "x86_64")]
         "inotify_init" => libc::SYS_inotify_init,
         "inotify_add_watch" => libc::SYS_inotify_add_watch,
         "inotify_rm_watch" => libc::SYS_inotify_rm_watch,
@@ -349,6 +391,7 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "mkdirat" => libc::SYS_mkdirat,
         "mknodat" => libc::SYS_mknodat,
         "fchownat" => libc::SYS_fchownat,
+        #[cfg(target_arch = "x86_64")]
         "futimesat" => libc::SYS_futimesat,
         "newfstatat" => libc::SYS_newfstatat,
         "unlinkat" => libc::SYS_unlinkat,
@@ -370,8 +413,10 @@ pub fn resolve_syscall(name: &str) -> Result<u32, Error> {
         "move_pages" => libc::SYS_move_pages,
         "utimensat" => libc::SYS_utimensat,
         "epoll_pwait" => libc::SYS_epoll_pwait,
+        #[cfg(target_arch = "x86_64")]
         "signalfd" => libc::SYS_signalfd,
         "timerfd_create" => libc::SYS_timerfd_create,
+        #[cfg(target_arch = "x86_64")]
         "eventfd" => libc::SYS_eventfd,
         "fallocate" => libc::SYS_fallocate,
         "timerfd_settime" => libc::SYS_timerfd_settime,
@@ -875,6 +920,22 @@ mod tests {
     fn parse_and_resolve(input: &str) -> Result<Policy, Error> {
         let pf = parse_and_validate(input)?;
         resolve(&pf)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn legacy_syscall_uses_x86_64_number() {
+        assert_eq!(resolve_syscall("open").unwrap(), libc::SYS_open as u32);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn absent_legacy_syscall_is_rejected_on_aarch64() {
+        assert!(matches!(
+            resolve_syscall("open"),
+            Err(Error::UnknownSyscall { name, span: None }) if name == "open"
+        ));
+        assert_eq!(resolve_syscall("openat").unwrap(), libc::SYS_openat as u32);
     }
 
     #[test]

@@ -118,7 +118,28 @@ impl TryFrom<SandboxBuilder> for Sandbox {
 }
 
 impl Sandbox {
+    /// Start a once-mode sandbox and return caller-owned lifecycle control.
+    ///
+    /// The returned handle never exposes a raw PID or pidfd. Use
+    /// [`SandboxHandle::try_wait`] for bounded status observation,
+    /// [`SandboxHandle::cancel`] for complete PID-namespace cancellation, and
+    /// [`SandboxHandle::wait`] for terminal completion. Execve mode and once
+    /// mode without a PID namespace are rejected before pipes, signal masks,
+    /// or child processes are created.
+    pub fn start(&self) -> Result<SandboxHandle, Error> {
+        if self.mode == RunMode::Execve {
+            return Err(Error::SupervisionUnavailable);
+        }
+        if !self.namespaces.pid {
+            return Err(Error::PidNamespaceRequired);
+        }
+        parent::start_once_mode(self)
+    }
+
     /// Execute the sandboxed command.
+    ///
+    /// Once mode is a compatibility wrapper over [`Sandbox::start`] and the
+    /// supervised terminal wait. Execve mode continues to replace the caller.
     pub fn run(&self) -> Result<i32, Error> {
         match self.mode {
             RunMode::Execve => standalone::run_execve_mode(self),
@@ -126,3 +147,5 @@ impl Sandbox {
         }
     }
 }
+
+pub use parent::SandboxHandle;

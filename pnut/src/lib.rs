@@ -13,6 +13,6 @@ pub use config::{
     Capabilities, Capability, Environment, FdMapping, FileDescriptors, IdMap, Landlock, Namespaces,
     ProcessOptions, ResourceLimits, RunMode, SandboxBuilder, SeccompSource,
 };
-pub use error::{BuildError, ChildStage, Error, Stage};
+pub use error::{BuildError, ChildStage, Error, SandboxState, Stage};
 pub use mount::{HidePid, MountEntry, ProcSubset, Table as MountTable};
-pub use sandbox::Sandbox;
+pub use sandbox::{Sandbox, SandboxHandle};

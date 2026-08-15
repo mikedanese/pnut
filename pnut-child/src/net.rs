@@ -24,6 +24,6 @@ fn bring_up_loopback_with_socket(sock: libc::c_int) -> Result<()> {
 
     ifr.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_RUNNING) as i16;
 
-    let ret = unsafe { libc::ioctl(sock, libc::SIOCSIFFLAGS as libc::c_ulong, &ifr) };
+    let ret = unsafe { libc::ioctl(sock, libc::SIOCSIFFLAGS as libc::Ioctl, &ifr) };
     if ret == 0 { Ok(()) } else { Err(Errno::last()) }
 }

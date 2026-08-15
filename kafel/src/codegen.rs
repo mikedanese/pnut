@@ -26,9 +26,11 @@ use crate::resolve::Action;
 // Constants
 // ---------------------------------------------------------------------------
 
-/// `AUDIT_ARCH_X86_64` — not exported by libc, defined per the kernel header
-/// `<linux/audit.h>`. Value is `EM_X86_64 | __AUDIT_ARCH_64BIT | __AUDIT_ARCH_LE`.
-const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+/// Native seccomp audit architecture from `<linux/audit.h>`.
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_00B7;
 
 /// Offset of `seccomp_data.arch` in the seccomp BPF data block.
 const OFFSET_ARCH: u32 = 4;
@@ -478,9 +480,9 @@ mod tests {
         assert_eq!(insns[0].code, BPF_LD_W_ABS);
         assert_eq!(insns[0].k, OFFSET_ARCH);
 
-        // Instruction 1: jeq AUDIT_ARCH_X86_64
+        // Instruction 1: reject a non-native audit architecture.
         assert_eq!(insns[1].code, BPF_JMP_JEQ_K);
-        assert_eq!(insns[1].k, AUDIT_ARCH_X86_64);
+        assert_eq!(insns[1].k, AUDIT_ARCH_NATIVE);
         // jt=1 (skip kill, continue), jf=0 (fall through to kill)
         assert_eq!(insns[1].jt, 1);
         assert_eq!(insns[1].jf, 0);

@@ -120,7 +120,7 @@ fn echo_hello() {
 }
 
 #[test]
-fn child_is_pid_1() {
+fn target_runs_below_dedicated_pid_1() {
     let out = pnut_with_config(MINIMAL_CONFIG)
         .args(["--", "/bin/sh", "-c", "echo $$"])
         .output()
@@ -130,7 +130,8 @@ fn child_is_pid_1() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+    assert!(pid > 1, "target must run below dedicated PID 1, got {pid}");
 }
 
 #[test]
@@ -144,14 +145,10 @@ fn exit_code_propagation() {
 
 #[test]
 fn signal_death_exit_code() {
-    // The sandboxed command is PID 1 in its PID namespace, which ignores signals
-    // without explicit handlers. So we fork a child inside the sandbox and kill that —
-    // the shell (PID 1) then exits with 128+signal convention.
     let out = pnut_with_config(MINIMAL_CONFIG)
-        .args(["--", "/bin/sh", "-c", "/bin/sh -c 'kill -TERM $$'"])
+        .args(["--", "/bin/sh", "-c", "kill -TERM $$"])
         .output()
         .unwrap();
-    // Shell reports child signal death as 128 + SIGTERM(15) = 143
     assert_eq!(out.status.code(), Some(143));
 }
 
@@ -821,7 +818,7 @@ fn adversarial_rw_tmpfs_alongside_ro_bind() {
 }
 
 /// Adversarial: Verify that /proc inside the sandbox is the PID-namespaced view,
-/// not the host's. PID 2 should not exist (only PID 1 + our shell's children).
+/// not the host's. PID 1 is pnut's reaper and target processes run below it.
 #[test]
 fn adversarial_proc_is_namespaced() {
     let config = filesystem_config();
@@ -845,8 +842,8 @@ fn adversarial_proc_is_namespaced() {
         .trim()
         .parse()
         .unwrap_or(999);
-    // In a PID namespace, we should see very few processes (PID 1 = sh, plus
-    // a few child processes of the shell). On the host there would be hundreds.
+    // In a PID namespace, we should see very few processes (PID 1 = reaper,
+    // plus target process descendants). On the host there would be hundreds.
     assert!(
         count < 10,
         "expected < 10 processes in PID namespace, got {count} — /proc may be the host's"
@@ -1776,8 +1773,8 @@ keep = ["TERM"]
         "TERM should be kept, got: {stdout}"
     );
     assert!(
-        stdout.contains("PID=1"),
-        "should be PID 1 in PID namespace, got: {stdout}"
+        stdout.contains("PID=2"),
+        "target should run directly below dedicated PID 1, got: {stdout}"
     );
     assert!(
         stdout.contains("LS_OK"),
