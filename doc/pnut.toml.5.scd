@@ -295,14 +295,16 @@ error (exit 126).
 	*open*(2) with O_TRUNC) is permitted. Requires ABI V3 (kernel 6.2+).
 
 *allowed_bind* (array of integers)
-	TCP ports the sandboxed process is allowed to *bind*(2). When non-empty,
-	all TCP bind attempts to ports not in this list are denied. Requires
-	ABI V4 (kernel 6.7+).
+	TCP ports the sandboxed process is allowed to *bind*(2). When present,
+	all TCP bind attempts to ports not in this list are denied; an explicitly
+	empty array denies every TCP bind. Omitting the field leaves bind
+	unrestricted. Requires ABI V4 (kernel 6.7+).
 
 *allowed_connect* (array of integers)
 	TCP ports the sandboxed process is allowed to *connect*(2) to. When
-	non-empty, all TCP connect attempts to ports not in this list are denied.
-	Requires ABI V4 (kernel 6.7+).
+	present, all TCP connect attempts to ports not in this list are denied; an
+	explicitly empty array denies every TCP connect. Omitting the field leaves
+	connect unrestricted. Requires ABI V4 (kernel 6.7+).
 
 *allowed_ioctl_dev* (array of strings)
 	Paths where device ioctl commands are permitted.

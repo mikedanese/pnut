@@ -386,13 +386,13 @@ impl Prepare for Landlock {
         let net_bind = landlock::BitFlags::from(AccessNet::BindTcp).bits();
         let net_connect = landlock::BitFlags::from(AccessNet::ConnectTcp).bits();
         let mut net_rules = Vec::new();
-        for &port in &self.allowed_bind {
+        for &port in self.allowed_bind.iter().flatten() {
             net_rules.push(LandlockNetRule {
                 port,
                 allowed_access: net_bind,
             });
         }
-        for &port in &self.allowed_connect {
+        for &port in self.allowed_connect.iter().flatten() {
             net_rules.push(LandlockNetRule {
                 port,
                 allowed_access: net_connect,
@@ -403,10 +403,10 @@ impl Prepare for Landlock {
         let min_abi = compute_landlock_abi(self);
         let handled_access_fs = compute_handled_access_fs(min_abi);
         let mut handled_access_net: u64 = 0;
-        if !self.allowed_bind.is_empty() {
+        if self.allowed_bind.is_some() {
             handled_access_net |= net_bind;
         }
-        if !self.allowed_connect.is_empty() {
+        if self.allowed_connect.is_some() {
             handled_access_net |= net_connect;
         }
 
@@ -425,7 +425,7 @@ impl Prepare for Landlock {
 fn compute_landlock_abi(config: &Landlock) -> u32 {
     if !config.allowed_ioctl_dev.is_empty() {
         5
-    } else if !config.allowed_bind.is_empty() || !config.allowed_connect.is_empty() {
+    } else if config.allowed_bind.is_some() || config.allowed_connect.is_some() {
         4
     } else if !config.allowed_truncate.is_empty() {
         3

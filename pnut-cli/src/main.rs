@@ -367,10 +367,10 @@ struct Landlock {
     allowed_truncate: Vec<String>,
     /// TCP ports the sandboxed process may bind (Landlock ABI V4+).
     #[serde(default)]
-    allowed_bind: Vec<u16>,
+    allowed_bind: Option<Vec<u16>>,
     /// TCP ports the sandboxed process may connect to (Landlock ABI V4+).
     #[serde(default)]
-    allowed_connect: Vec<u16>,
+    allowed_connect: Option<Vec<u16>>,
     /// Paths where device ioctl commands are allowed (Landlock ABI V5+).
     #[serde(default)]
     allowed_ioctl_dev: Vec<String>,
