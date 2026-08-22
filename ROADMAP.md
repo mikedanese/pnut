@@ -37,17 +37,11 @@ What's next for pnut, roughly in priority order.
   ioctl_dev.
 - **PR_SET_MDWE** — W^X enforcement opt-in.
 - **Hardened proc** — `subset=pid`, `hidepid=invisible` defaults.
+- **Fail-closed empty TCP allowlists** — absent `allowed_bind` and
+  `allowed_connect` fields remain unrestricted, while an explicitly empty array
+  now denies every operation of that kind.
 
 ## Now
-
-### Bugs (from first-use feedback)
-
-- **`allowed_connect = []` means "unrestricted", not "deny all".** Silent
-  network-egress footgun: the natural reading of an empty allowlist is
-  deny-all, but today it disables the filter entirely. Fix: flip semantics
-  so empty = deny all, with an explicit `unrestricted_connect = true` (or
-  `Option<Vec<u16>>` where absent = unrestricted, `Some([])` = deny). Audit
-  `allowed_bind` for the same issue.
 
 ### Other
 

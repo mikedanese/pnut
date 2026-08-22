@@ -419,16 +419,18 @@ Paths where file truncation (\fBtruncate\fR(2), \fBftruncate\fR(2), \fBcreat\fR(
 .RE
 \fBallowed_bind\fR (array of integers)
 .RS 4
-TCP ports the sandboxed process is allowed to \fBbind\fR(2).\& When non-empty,
-all TCP bind attempts to ports not in this list are denied.\& Requires
-ABI V4 (kernel 6.\&7+).\&
+TCP ports the sandboxed process is allowed to \fBbind\fR(2).\& When present,
+all TCP bind attempts to ports not in this list are denied; an explicitly
+empty array denies every TCP bind.\& Omitting the field leaves bind
+unrestricted.\& Requires ABI V4 (kernel 6.\&7+).\&
 .P
 .RE
 \fBallowed_connect\fR (array of integers)
 .RS 4
 TCP ports the sandboxed process is allowed to \fBconnect\fR(2) to.\& When
-non-empty, all TCP connect attempts to ports not in this list are denied.\&
-Requires ABI V4 (kernel 6.\&7+).\&
+present, all TCP connect attempts to ports not in this list are denied; an
+explicitly empty array denies every TCP connect.\& Omitting the field leaves
+connect unrestricted.\& Requires ABI V4 (kernel 6.\&7+).\&
 .P
 .RE
 \fBallowed_ioctl_dev\fR (array of strings)

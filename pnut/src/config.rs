@@ -166,9 +166,15 @@ pub struct Landlock {
     /// Paths where file truncation is allowed (V3+).
     pub allowed_truncate: Vec<String>,
     /// TCP ports the sandboxed process is allowed to bind (V4+).
-    pub allowed_bind: Vec<u16>,
+    ///
+    /// `None` leaves TCP bind unrestricted. `Some([])` denies every TCP bind.
+    pub allowed_bind: Option<Vec<u16>>,
     /// TCP ports the sandboxed process is allowed to connect to (V4+).
-    pub allowed_connect: Vec<u16>,
+    ///
+    /// `None` leaves TCP connect unrestricted. `Some([])` denies every TCP
+    /// connect. Keeping absence distinct from an empty allowlist avoids silently
+    /// turning a deny-all policy into unrestricted network access.
+    pub allowed_connect: Option<Vec<u16>>,
     /// Paths where device ioctl commands are allowed (V5+).
     pub allowed_ioctl_dev: Vec<String>,
 }
@@ -195,11 +201,19 @@ impl Landlock {
         self
     }
     pub fn allow_bind(&mut self, port: u16) -> &mut Self {
-        self.allowed_bind.push(port);
+        self.allowed_bind.get_or_insert_with(Vec::new).push(port);
+        self
+    }
+    pub fn deny_all_bind(&mut self) -> &mut Self {
+        self.allowed_bind = Some(Vec::new());
         self
     }
     pub fn allow_connect(&mut self, port: u16) -> &mut Self {
-        self.allowed_connect.push(port);
+        self.allowed_connect.get_or_insert_with(Vec::new).push(port);
+        self
+    }
+    pub fn deny_all_connect(&mut self) -> &mut Self {
+        self.allowed_connect = Some(Vec::new());
         self
     }
     pub fn allow_ioctl_dev(&mut self, path: impl Into<String>) -> &mut Self {
@@ -566,6 +580,21 @@ mod tests {
         assert_eq!(landlock.allowed_read, vec!["/usr"]);
         assert_eq!(landlock.allowed_write, vec!["/tmp"]);
         assert_eq!(landlock.allowed_execute, vec!["/usr/bin"]);
+    }
+
+    #[test]
+    fn landlock_network_policy_distinguishes_absent_from_empty() {
+        let mut landlock = Landlock::default();
+        assert_eq!(landlock.allowed_bind, None);
+        assert_eq!(landlock.allowed_connect, None);
+
+        landlock.deny_all_bind().deny_all_connect();
+        assert_eq!(landlock.allowed_bind, Some(Vec::new()));
+        assert_eq!(landlock.allowed_connect, Some(Vec::new()));
+
+        landlock.allow_bind(8080).allow_connect(443);
+        assert_eq!(landlock.allowed_bind, Some(vec![8080]));
+        assert_eq!(landlock.allowed_connect, Some(vec![443]));
     }
 
     #[test]

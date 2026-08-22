@@ -455,9 +455,9 @@ s2.close()
 
 // --- Criterion 2.5: additional edge case tests ---
 
-/// Empty allowed_bind and allowed_connect don't activate network restrictions.
+/// Explicitly empty allowlists deny every bind and connect.
 #[test]
-fn landlock_v4_empty_net_fields_no_restriction() {
+fn landlock_v4_empty_net_fields_deny_all() {
     let config = format!(
         r#"{}
 [landlock]
@@ -468,7 +468,8 @@ allowed_connect = []
 "#,
         base_config()
     );
-    // With empty network fields, bind to any port should work (V1 ABI).
+    // The fields are present, so V4 handles both operations without adding a
+    // permitted port rule.
     let out = pnut_with_config(&config)
         .args([
             "--",
@@ -480,9 +481,9 @@ s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
     s.bind(('127.0.0.1', 12345))
-    print('unrestricted_bind_ok')
+    print('unexpected_bind_ok')
 except OSError as e:
-    print(f'bind_fail: {e}')
+    print(f'bind_denied: {e}')
 finally:
     s.close()
 "#,
@@ -491,8 +492,54 @@ finally:
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("unrestricted_bind_ok"),
-        "empty net fields should not restrict network. stdout: {stdout}, stderr: {}",
+        stdout.contains("bind_denied"),
+        "empty bind allowlist should deny every port. stdout: {stdout}, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An explicitly empty connect allowlist denies every destination while an
+/// independently configured bind allowlist can still create the listener.
+#[test]
+fn landlock_v4_empty_connect_field_denies_all() {
+    let config = format!(
+        r#"{}
+[landlock]
+allowed_read = ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/proc"]
+allowed_execute = ["/usr/bin", "/usr/lib", "/bin", "/lib", "/lib64", "/sbin"]
+allowed_bind = [9998]
+allowed_connect = []
+"#,
+        base_config()
+    );
+    let out = pnut_with_config(&config)
+        .args([
+            "--",
+            "/usr/bin/python3",
+            "-c",
+            r#"
+import socket
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 9998))
+srv.listen(1)
+c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    c.connect(('127.0.0.1', 9998))
+    print('unexpected_connect_ok')
+except OSError as e:
+    print(f'connect_denied: {e}')
+finally:
+    c.close()
+    srv.close()
+"#,
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("connect_denied"),
+        "empty connect allowlist should deny every port. stdout: {stdout}, stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 }
